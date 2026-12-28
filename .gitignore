@@ -1,0 +1,17 @@
+.DS_Store
+.work/
+.serena/
+.playwright-cli/
+output/
+outputs/
+node_modules/
+build/
+dist/
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.xcuserstate
+xcuserdata/
+project.xcworkspace/
+__pycache__/

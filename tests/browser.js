@@ -1,0 +1,312 @@
+// Run with playwright-cli run-code --filename tests/browser.js on a local web/ preview.
+// An isolated context protects any meal records in the original browser tab.
+async (browserTab) => {
+  const url = browserTab.url()
+  if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(url)) throw Error("请先打开本地 web 预览")
+  const ctx = await browserTab
+    .context()
+    .browser()
+    .newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      hasTouch: true,
+      isMobile: true,
+      locale: "zh-CN",
+      timezoneId: "Asia/Shanghai",
+      reducedMotion: "reduce",
+    })
+  const page = await ctx.newPage()
+  const errors = [],
+    completed = []
+  const assert = (t, m) => {
+    if (!t) throw Error(m)
+  }
+  const shot = async (file) =>
+    page.screenshot({ path: "output/playwright/" + file + ".png", animations: "disabled" })
+  const act = (k) => page.locator('[data-act="' + k + '"]:visible').last()
+  const tap = (k) => act(k).click()
+  const get = (q) => page.locator(q)
+  const text = (q) => get(q).innerText()
+  const fill = (id, v) => get("#" + id).fill(v)
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem("shike.v1")))
+  const result = () => text(".result h2")
+  const noOverflow = async (area) =>
+    assert(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <= window.innerWidth &&
+          ![...document.querySelectorAll(".sheet")].some((n) => n.scrollWidth > n.clientWidth + 1),
+      ),
+      area + " 发生横向滚动",
+    )
+  page.on("pageerror", (e) => errors.push(e.message))
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text())
+  })
+  page.setDefaultTimeout(8000)
+  try {
+    await page.clock.setFixedTime(new Date("2026-12-28T12:00:00+08:00"))
+    await page.goto(url)
+    assert((await text(".week-badge")) === "双周", "初始单双周")
+    const metrics = []
+    for (const [width, height] of [
+      [320, 568],
+      [360, 640],
+      [375, 667],
+      [375, 812],
+      [390, 844],
+      [430, 932],
+    ]) {
+      await page.setViewportSize({ width, height })
+      await noOverflow("首页 " + width)
+      const gap = await page.evaluate(
+        () =>
+          document.querySelector("nav").getBoundingClientRect().top -
+          document.querySelector(".draw").getBoundingClientRect().bottom,
+      )
+      assert(gap >= 0, "抽取按钮被底栏挡住 " + width + " " + gap)
+      metrics.push([width, height, Math.round(gap)])
+      if (width === 320) await shot("small")
+    }
+    completed.push("6 种尺寸")
+    await page.setViewportSize({ width: 390, height: 844 })
+    const verse = await text(".poem-text")
+    await tap("poem")
+    const changed = await text(".poem-text")
+    assert(verse !== changed, "刷新诗句")
+    await page.reload()
+    assert((await text(".poem-text")) === changed, "同日重启")
+    await tap("start")
+    assert((await text("#toast")).includes("请输入"), "空预算")
+    await fill("budget", "20.129")
+    await tap("start")
+    assert((await text("#toast")).includes("两位"), "超精度")
+    await tap("budget 20")
+    await tap("form qiu")
+    await tap("sides")
+    await tap("side fruit on")
+    await tap("doneSides")
+    await tap("start")
+    assert((await text(".result")).includes("最低需要 ¥30"), "必加水果最低预算")
+    await tap("raise 30")
+    assert((await result()) === "楸苑＋水果", "水果组合")
+    await tap("poem")
+    assert((await result()) === "楸苑＋水果", "诗词刷新后保留结果")
+    await tap("confirm")
+    await fill("actual", "0")
+    await tap("saveDraw")
+    assert((await state()).records[0].actual === 0, "实付 0 元")
+    completed.push("诗词、金额、加餐")
+    await tap("meal dinner")
+    await tap("reset")
+    await tap("budget 30")
+    await tap("form delivery")
+    await tap("start")
+    await tap("pref burger")
+    const original = await result()
+    await tap("vetoSheet")
+    await tap("veto store")
+    assert((await result()) !== original, "换店")
+    await tap("undoVeto")
+    assert((await result()) === original, "撤销换店")
+    await tap("vetoSheet")
+    await tap("veto cat")
+    assert(!(await text(".result-sub")).includes("西式快餐"), "否决分类")
+    await tap("vetoSheet")
+    await tap("veto form")
+    assert((await result()).includes("没有符合"), "仅选外卖被否决")
+    await tap("undoVeto")
+    await tap("adjust")
+    await tap("reset")
+    completed.push("换店、换类、换方式、撤销")
+    await tap("page settings")
+    await tap("library takeout")
+    await fill("catalogQuery", "牛约堡")
+    await tap("place s38")
+    await tap("batch s38")
+    await fill("batch", "芝士双层堡 22\n牛肉汉堡 25\n牛肉汉堡 20")
+    await tap("batchSave s38")
+    assert((await text("#batchStatus")).includes("第 3 行"), "重复行检查")
+    await fill("batch", "芝士双层堡 22\n牛肉汉堡 25")
+    await tap("batchSave s38")
+    await tap("fav store:s38")
+    await tap("close")
+    await tap("library favorites")
+    assert((await text("#catalogList")).includes("牛约堡"), "收藏店铺")
+    await tap("page home")
+    await tap("favOnly")
+    await tap("budget 30")
+    await tap("start")
+    await tap("pref")
+    const first = await result()
+    await tap("vetoSheet")
+    await tap("veto item")
+    const second = await result()
+    assert(first !== second && (await text(".result-sub")).includes("牛约堡"), "只换单品保留店铺")
+    await tap("vetoSheet")
+    await tap("veto item")
+    assert((await text(".result")).includes("这家店没有其他"), "同店单品用尽")
+    await tap("undoVeto")
+    assert((await result()) === second, "恢复上一个单品")
+    await tap("confirm")
+    await fill("actual", "21.8")
+    await tap("saveDraw")
+    await tap("page history")
+    assert((await text(".weekly")).includes("2 餐"), "两餐记录")
+    await tap("log 2026-12-28 dinner")
+    await tap("repeat 2026-12-28 dinner")
+    await fill("manualDate", "2026-12-27")
+    await fill("manualCost", "23.5")
+    await tap("saveManual")
+    await tap("day 2026-12-27")
+    await tap("manual 2026-12-27 lunch")
+    await get("#manualForm").selectOption("instant")
+    await fill("manualFood", "鲜虾面")
+    await fill("manualCost", "6")
+    await tap("saveManual")
+    assert((await state()).records.length === 4, "复制和补录")
+    await fill("ledgerQuery", "鲜虾")
+    assert((await get(".log").count()) === 1, "搜记录")
+    await tap("log 2026-12-27 lunch")
+    await tap("editLog 2026-12-27 lunch")
+    await fill("manualDate", "2026-12-28")
+    await tap("saveManual")
+    await tap("back")
+    assert((await get("#manualFood").inputValue()) === "鲜虾面", "取消冲突保留草稿")
+    await fill("manualDate", "2026-12-26")
+    await tap("saveManual")
+    assert((await state()).records.length === 4, "移动记录")
+    await tap("insight")
+    await noOverflow("统计")
+    await tap("close")
+    completed.push("食库批量、收藏、同店否决、记录编辑")
+    await tap("page settings")
+    await tap("rules")
+    await tap("parity odd")
+    await get("#limit-instant").selectOption("1")
+    await fill("crowdPercent", "25")
+    await tap("saveRules")
+    await tap("page home")
+    await tap("reset")
+    await tap("meal lunch")
+    assert((await text(".options")).includes("拥挤"), "单双周调整")
+    await tap("form instant")
+    await tap("budget 15")
+    await tap("start")
+    await tap("override instant")
+    assert((await result()) === "泡面", "临时放行")
+    await tap("adjust")
+    await tap("start")
+    assert((await get("#sheet-title").innerText()) === "已达近期上限", "下一轮恢复频率限制")
+    await tap("close")
+    await tap("page settings")
+    await tap("preferencesMenu")
+    await tap("theme dark")
+    await tap("close")
+    assert((await get("html").getAttribute("data-theme")) === "dark", "深色模式")
+    await tap("backup")
+    const dl = page.waitForEvent("download")
+    await tap("export")
+    const backup = await dl
+    assert(backup.suggestedFilename() === "kinfood-2026-12-28.json", "导出日期")
+    const old = await state()
+    await tap("close")
+    await tap("page history")
+    await tap("log 2026-12-26 lunch")
+    await tap("deleteLog 2026-12-26 lunch")
+    await tap("deleteNow 2026-12-26 lunch")
+    assert((await state()).records.length === 3, "删除记录")
+    await tap("page settings")
+    await tap("backup")
+    await get("#backup-file").setInputFiles({
+      name: "invalid.json",
+      mimeType: "application/json",
+      buffer: Buffer.from("{}"),
+    })
+    await page.getByText("请选用 kinfood 导出的 JSON 备份").waitFor()
+    assert((await state()).records.length === 3, "拦截无效文件")
+    await get("#backup-file").setInputFiles(await backup.path())
+    await tap("applyImport")
+    assert(JSON.stringify(await state()) === JSON.stringify(old), "文件恢复完整")
+    await tap("backup")
+    await tap("undoImport")
+    await tap("applyImport")
+    assert((await state()).records.length === 3, "恢复上次导入前")
+    await tap("backup")
+    await tap("undoImport")
+    await tap("applyImport")
+    await tap("preferencesMenu")
+    await tap("theme auto")
+    await tap("close")
+    await page.evaluate(() => window.kinfoodNight(true))
+    await tap("page home")
+    await tap("reset")
+    assert((await get("html").getAttribute("data-theme")) === "dark", "跟随系统切页后持久")
+    await page.evaluate(() => window.kinfoodNight(false))
+    completed.push("课表、频率、外观、导出恢复和回退")
+    await tap("budget 30")
+    await tap("form qiu")
+    await tap("start")
+    await tap("confirm")
+    const beforeDay = await text(".poem-text")
+    await page.clock.setFixedTime(new Date("2026-12-29T00:00:02+08:00"))
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    assert((await text(".app-date")).includes("星期二"), "跨日星期")
+    assert(beforeDay !== (await text(".poem-text")), "跨日诗词")
+    assert(
+      (await get("#budget").inputValue()) === "30" && !(await get("#overlay").isVisible()),
+      "跨日保留预算并关闭旧确认",
+    )
+    assert((await state()).records.length === 4, "跨日不误记")
+    await tap("page settings")
+    await tap("add")
+    await tap("editForm")
+    await fill("formEditName", "<b>小店 & 甜点</b>")
+    await fill("formEditPrice", "19.8")
+    await tap("saveForm")
+    assert((await text("#sheet-title")) === "<b>小店 & 甜点</b>", "文本转义")
+    await tap("close")
+    await tap("page home")
+    await noOverflow("自定义长名称")
+    completed.push("跨日、文本转义")
+    await tap("manual")
+    await get("#manualForm").selectOption("qiu")
+    await fill("manualFood", "香菇鸡饭")
+    await fill("manualCost", "26.8")
+    await get('[data-log-side="0"]').check()
+    await get("#alsoAdd").check()
+    assert((await get("#logPrice").getAttribute("placeholder")).includes("¥16.8"), "分离加餐估价")
+    await tap("saveManual")
+    const afterAdd = await state()
+    assert(
+      afterAdd.items.form_qiu[0].price === 16.8 && afterAdd.records.at(-1).actual === 26.8,
+      "记录和新菜同步",
+    )
+    await tap("manual")
+    await get("#manualForm").selectOption("delivery")
+    await fill("manualName", "街角小店")
+    await fill("manualFood", "米线")
+    await get("#alsoAdd").check()
+    await get("#logCategory").selectOption("noodle")
+    await fill("logPrice", "15.5")
+    await tap("saveManual")
+    await tap("back")
+    assert((await state()).extraStores.length === 0, "取消替换不新增店铺")
+    await tap("saveManual")
+    await tap("commitPending")
+    const addStore = await state()
+    assert(
+      addStore.extraStores[0].name === "街角小店" && addStore.records.at(-1).cat === "noodle",
+      "创建新店与分类",
+    )
+    assert(addStore.items[addStore.extraStores[0].id][0].price === 15.5, "新店菜品与价格")
+    completed.push("手动记餐同步录入新菜和新店")
+    assert(!errors.length, errors.join("\n"))
+    return { passed: completed, metrics, errors }
+  } catch (e) {
+    await shot("error")
+    return { failed: String(e), stage: completed, screen: (await text("body")).slice(-550), errors }
+  } finally {
+    await ctx.close()
+  }
+}
